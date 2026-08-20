@@ -1,0 +1,149 @@
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+
+const run = promisify(execFile);
+
+/**
+ * Ce que l'orchestrateur demande à git.
+ *
+ * Deux services : isoler le travail d'un agent dans un worktree, et savoir
+ * exactement ce qu'il a touché. Le second fonde tous les contrôles de
+ * périmètre — un diff incomplet, et les fichiers protégés ne le sont plus.
+ */
+
+export class GitError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'GitError';
+  }
+}
+
+async function git(args: string[], cwd: string): Promise<string> {
+  try {
+    const { stdout } = await run('git', args, { cwd, windowsHide: true, maxBuffer: 32 * 1024 * 1024 });
+    return stdout;
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    throw new GitError(`git ${args.join(' ')} a échoué dans ${cwd} :\n${detail.trim()}`);
+  }
+}
+
+export async function currentCommit(repoPath: string): Promise<string> {
+  return (await git(['rev-parse', 'HEAD'], repoPath)).trim();
+}
+
+export async function isRepo(path: string): Promise<boolean> {
+  try {
+    await git(['rev-parse', '--git-dir'], path);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export interface Worktree {
+  path: string;
+  branch: string;
+  baseCommit: string;
+}
+
+/**
+ * Ouvre un espace de travail isolé pour un ticket.
+ *
+ * L'agent ne touche jamais le dépôt principal : son travail vit dans un
+ * worktree, sur sa propre branche. Ce qui rend l'abandon gratuit — supprimer le
+ * worktree suffit — et permet à deux tickets d'avancer sans se marcher dessus.
+ */
+export async function addWorktree(
+  repoPath: string,
+  path: string,
+  branch: string,
+  base?: string,
+): Promise<Worktree> {
+  const baseCommit = base ?? (await currentCommit(repoPath));
+
+  await git(['worktree', 'add', '-b', branch, path, baseCommit], repoPath);
+
+  return { path, branch, baseCommit };
+}
+
+/** Referme un espace de travail. Le travail non fusionné est perdu, c'est le but. */
+export async function removeWorktree(repoPath: string, path: string): Promise<void> {
+  await git(['worktree', 'remove', '--force', path], repoPath);
+}
+
+/**
+ * Oublie les worktrees dont le dossier a disparu.
+ *
+ * Un arrêt brutal laisse des enregistrements sans dossier ; git refuse alors de
+ * recréer un worktree au même endroit, et le ticket suivant échoue pour une
+ * raison sans rapport avec lui.
+ */
+export async function pruneWorktrees(repoPath: string): Promise<void> {
+  await git(['worktree', 'prune'], repoPath);
+}
+
+export async function listWorktrees(repoPath: string): Promise<string[]> {
+  const sortie = await git(['worktree', 'list', '--porcelain'], repoPath);
+
+  return sortie
+    .split('\n')
+    .filter((ligne) => ligne.startsWith('worktree '))
+    .map((ligne) => ligne.slice('worktree '.length).trim());
+}
+
+/**
+ * Tout ce que l'agent a touché depuis le point de départ.
+ *
+ * Inclut les fichiers NON SUIVIS, et c'est le point qui compte : `git diff` ne
+ * voit que ce que git connaît déjà. Un agent qui crée un fichier hors de son
+ * périmètre — ou qui glisse un test complaisant dans un dossier protégé — ne
+ * serait pas vu par un diff seul, et le contrôle de périmètre passerait à côté
+ * de la seule chose qu'il devait attraper.
+ *
+ * Les chemins sont rendus avec des barres obliques, quelle que soit la
+ * plateforme : les motifs de périmètre sont écrits une fois et doivent
+ * fonctionner partout.
+ */
+export async function changedFiles(worktreePath: string, baseCommit: string): Promise<string[]> {
+  const chemins = new Set<string>();
+
+  // Ce que git suit déjà : modifications, ajouts indexés, suppressions.
+  const suivis = await git(['diff', '--name-only', baseCommit], worktreePath);
+  for (const ligne of suivis.split('\n')) {
+    if (ligne.trim()) chemins.add(ligne.trim());
+  }
+
+  // Ce que git ne suit pas encore. `--exclude-standard` respecte .gitignore :
+  // les artefacts de build ne sont pas l'œuvre de l'agent.
+  const nouveaux = await git(
+    ['ls-files', '--others', '--exclude-standard'],
+    worktreePath,
+  );
+  for (const ligne of nouveaux.split('\n')) {
+    if (ligne.trim()) chemins.add(ligne.trim());
+  }
+
+  return [...chemins].map((chemin) => chemin.replaceAll('\\', '/')).sort();
+}
+
+/** Le diff complet, pour le donner à lire au juge. */
+export async function diffText(worktreePath: string, baseCommit: string): Promise<string> {
+  return git(['diff', baseCommit], worktreePath);
+}
+
+/**
+ * Fige l'état du worktree dans un commit.
+ *
+ * Un agent qui laisse son travail non commité le rendrait invisible au diff du
+ * juge, et perdu au premier nettoyage.
+ */
+export async function commitAll(worktreePath: string, message: string): Promise<string | null> {
+  await git(['add', '-A'], worktreePath);
+
+  const enAttente = await git(['status', '--porcelain'], worktreePath);
+  if (enAttente.trim().length === 0) return null;
+
+  await git(['commit', '-m', message, '--no-verify'], worktreePath);
+  return currentCommit(worktreePath);
+}
