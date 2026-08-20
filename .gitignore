@@ -1,0 +1,16 @@
+node_modules/
+dist/
+*.tsbuildinfo
+
+# Base locale et données de run
+*.db
+*.db-shm
+*.db-wal
+.aiw/
+
+# Secrets
+.env
+.env.local
+
+# Arbres de travail créés par l'orchestrateur
+worktrees/
