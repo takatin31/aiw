@@ -59,13 +59,33 @@ export interface DecisionOptionRow {
 export const projects = sqliteTable('projects', {
   id: id(),
   name: text('name').notNull(),
-  /**
-   * Chemin du dépôt piloté. Il vit ici et nulle part ailleurs : le fichier de
-   * configuration porte le comportement (commandes, gates, rôles, périmètres),
-   * la base porte l'identité du dépôt. Répéter les deux, c'est se garantir
-   * qu'ils divergeront.
-   */
+  /** Chemin du dépôt piloté, en absolu. */
   repoPath: text('repo_path').notNull(),
+  /**
+   * Commandes des contrôles mécaniques. Une entrée absente = contrôle SAUTÉ.
+   *
+   * Tout contrôle configuré est bloquant : un contrôle qu'on peut ignorer
+   * n'est pas un contrôle, et c'est toute la promesse de l'outil. Pour ne pas
+   * bloquer sur le lint, il suffit de ne pas le configurer.
+   */
+  commands: text('commands', { mode: 'json' })
+    .$type<Partial<Record<'tests' | 'typecheck' | 'build' | 'lint', string>>>()
+    .notNull()
+    .default({}),
+  /**
+   * Motifs figés APRÈS la phase spec : l'agent d'implémentation ne peut plus y
+   * toucher. Sans eux, rien n'empêcherait de réécrire les tests pour les faire
+   * passer — la façon la plus simple de rendre vert n'importe quoi.
+   */
+  protectedPaths: text('protected_paths', { mode: 'json' })
+    .$type<string[]>()
+    .notNull()
+    .default([]),
+  /** Où chaque nature de ticket a le droit d'écrire. Vérifié sur le diff. */
+  writeScope: text('write_scope', { mode: 'json' })
+    .$type<Record<string, { allow?: string[]; deny?: string[] }>>()
+    .notNull()
+    .default({}),
   createdAt: now('created_at'),
 });
 

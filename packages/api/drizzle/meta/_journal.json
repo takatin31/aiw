@@ -15,6 +15,13 @@
       "when": 1787253595427,
       "tag": "0001_configuration",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1787254395393,
+      "tag": "0002_config-projet",
+      "breakpoints": true
     }
   ]
 }

@@ -6,6 +6,12 @@ import { spawn } from 'node:child_process';
  * Tout ce que l'orchestrateur vérifie mécaniquement passe par ici : les tests,
  * le typage, le build. Une commande qui ment sur son issue — ou qui ne rend
  * jamais la main — fausserait tous les contrôles en aval.
+ *
+ * La sortie est décodée en UTF-8, ce qu'écrivent les outils qu'on pilote
+ * (npm, tsc, vitest, les agents). Sous Windows, en revanche, une commande dont
+ * la LIGNE elle-même porte des caractères non ASCII n'est pas fiable : cmd.exe
+ * la lit dans sa page de code avant que quoi que ce soit puisse la corriger.
+ * Les commandes configurées sont des invocations d'outils, pas du texte.
  */
 
 export interface CommandResult {
