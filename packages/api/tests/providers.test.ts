@@ -69,9 +69,12 @@ describe('séparation implémenteur / juge', () => {
     try {
       registry.validate(config);
     } catch (error) {
-      expect((error as ConfigurationError).problems.join('\n')).toMatch(
-        /deux comptes, mais un seul éditeur \(anthropic\)/,
-      );
+      const found = (error as ConfigurationError).problems.join('\n');
+      expect(found).toMatch(/deux comptes, mais un seul éditeur \(anthropic\)/);
+      // Les identifiants, pas les libellés : deux comptes du même adaptateur
+      // portent le même libellé par défaut, et « Claude Code implémente et
+      // Claude Code juge » ne dirait pas lequel changer.
+      expect(found).toMatch(/« claude-code » implémente et « claude-code-2 » juge/);
     }
   });
 

@@ -3,3 +3,4 @@ export * from './db/client.js';
 export * from './import/index.js';
 export * from './context/index.js';
 export * from './providers/index.js';
+export * from './config/index.js';

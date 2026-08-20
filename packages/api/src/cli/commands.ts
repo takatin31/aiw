@@ -6,6 +6,16 @@ import { projects, type ProjectRow } from '../db/schema.js';
 import { generateContext } from '../context/render.js';
 import { importFromText } from '../import/apply.js';
 import { ImportError } from '../import/contract.js';
+import { ADAPTERS } from '../config/adapters.js';
+import {
+  ConfigEditError,
+  addProvider,
+  allowSameVendorForReview,
+  assignRole,
+  removeProvider,
+} from '../config/edit.js';
+import { loadProvidersConfig, loadProviders } from '../config/store.js';
+import { ExhaustionStore } from '../providers/exhaustion.js';
 
 /**
  * Ce que font les commandes, séparé de la façon dont on les appelle.
@@ -112,11 +122,52 @@ export function showContext(db: Db, project: ProjectRow): string {
   return generateContext(db, project.id);
 }
 
+/**
+ * L'état de la configuration des agents, en un coup d'œil.
+ *
+ * Un rôle sans titulaire est dit explicitement : une ligne manquante se
+ * remarque beaucoup moins qu'un « aucun » écrit noir sur blanc, et c'est
+ * exactement ce qui empêchera un ticket de partir.
+ */
+export function showProviders(db: Db): string {
+  const montés = loadProviders(db);
+  const config = loadProvidersConfig(db);
+  const exhaustion = new ExhaustionStore(db);
+
+  const lignes = ['Adaptateurs disponibles :'];
+  for (const adapter of ADAPTERS) {
+    lignes.push(`  ${adapter.id.padEnd(14)} ${adapter.vendor.padEnd(10)} ${adapter.label}`);
+  }
+
+  lignes.push('', 'Fournisseurs déclarés :');
+  if (montés.length === 0) {
+    lignes.push('  aucun — ajoute-en un : aiw fournisseur <id> <adaptateur>');
+  }
+  for (const provider of montés) {
+    const hors = exhaustion.isExhausted(provider.id) ? '  [quota épuisé]' : '';
+    lignes.push(`  ${provider.id.padEnd(16)} ${provider.vendor.padEnd(10)} ${provider.label}${hors}`);
+  }
+
+  lignes.push('', 'Rôles :');
+  for (const role of ['spec', 'implement', 'review'] as const) {
+    const binding = config.roles[role];
+    const repli = binding?.fallback?.length ? `  (repli : ${binding.fallback.join(', ')})` : '';
+    lignes.push(`  ${role.padEnd(10)} ${binding?.provider ?? 'aucun'}${repli}`);
+  }
+
+  if (config.constraints?.allow_same_vendor_for_review) {
+    lignes.push('', 'Un même éditeur peut implémenter et juger : autorisé explicitement.');
+  }
+
+  return lignes.join('\n');
+}
+
 /** Met une erreur attendue en forme pour le terminal. */
 export function explain(error: unknown): string {
   if (error instanceof ImportError) {
     return `${error.message}\n\nRien n'a été écrit : corrige le lot et relance.`;
   }
+  if (error instanceof ConfigEditError) return error.message;
   if (error instanceof CliError) return error.message;
   return '';
 }

@@ -323,3 +323,58 @@ export type ArtifactRow = typeof artifacts.$inferSelect;
 export type CommentRow = typeof comments.$inferSelect;
 export type ProviderStateRow = typeof providerState.$inferSelect;
 export type EventRow = typeof events.$inferSelect;
+
+/**
+ * Instances de fournisseur déclarées par l'utilisateur, éditables depuis
+ * l'interface.
+ *
+ * Une INSTANCE est un compte, pas un modèle : deux abonnements Claude donnent
+ * deux lignes ici et un seul adaptateur. C'est ce qui rend le multi-comptes
+ * exprimable sans mentir sur l'indépendance du juge.
+ *
+ * Ni le vendor ni les capacités ne sont stockés : ils appartiennent à
+ * l'adaptateur, donc au code. Les rendre éditables laisserait déclarer que
+ * Gemini sait tenir un terminal, et la validation ne vérifierait plus qu'une
+ * affirmation de l'utilisateur contre elle-même.
+ */
+export const providers = sqliteTable('providers', {
+  /** Choisi par l'utilisateur : « claude-perso », « claude-boulot ». */
+  id: text('id').primaryKey(),
+  /** Adaptateur dont cette instance dépend. Porte le vendor et les capacités. */
+  adapter: text('adapter').notNull(),
+  label: text('label').notNull(),
+  enabled: integer('enabled', { mode: 'boolean' }).notNull().default(true),
+  /** Ce qui distingue deux comptes du même adaptateur : profil, variable d'environnement. */
+  settings: text('settings', { mode: 'json' }).$type<Record<string, string>>().notNull().default({}),
+  createdAt: now('created_at'),
+  updatedAt: now('updated_at'),
+});
+
+/**
+ * Qui tient quel rôle. Une ligne par rôle, éditable depuis l'interface.
+ *
+ * `restrict` sur le titulaire : supprimer un fournisseur qui tient un rôle
+ * laisserait la chaîne sans agent, et l'erreur n'apparaîtrait qu'au prochain
+ * départ de ticket. Le code refuse avant, avec un message ; la contrainte est
+ * le filet.
+ */
+export const roleBindings = sqliteTable('role_bindings', {
+  role: text('role', { enum: RUN_ROLE_VALUES }).primaryKey(),
+  providerId: text('provider_id')
+    .notNull()
+    .references(() => providers.id, { onDelete: 'restrict' }),
+  /** Remplaçants, dans l'ordre. Des identifiants d'instance, vérifiés par le code. */
+  fallback: text('fallback', { mode: 'json' }).$type<string[]>().notNull().default([]),
+  updatedAt: now('updated_at'),
+});
+
+/** Réglages simples, un par clé. Édités depuis l'interface, lus au démarrage. */
+export const settings = sqliteTable('settings', {
+  key: text('key').primaryKey(),
+  value: text('value', { mode: 'json' }).$type<unknown>().notNull(),
+  updatedAt: now('updated_at'),
+});
+
+export type ProviderRow = typeof providers.$inferSelect;
+export type RoleBindingRow = typeof roleBindings.$inferSelect;
+export type SettingRow = typeof settings.$inferSelect;

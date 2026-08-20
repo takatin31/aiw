@@ -9,7 +9,15 @@ import {
   listProjects,
   resolveProject,
   showContext,
+  showProviders,
 } from './cli/commands.js';
+import {
+  addProvider,
+  allowSameVendorForReview,
+  assignRole,
+  removeProvider,
+} from './config/edit.js';
+import { RUN_ROLES, type RunRole } from '@aiw/core';
 
 /**
  * Le pilotage en attendant l'interface.
@@ -25,6 +33,12 @@ const AIDE = `aiw — orchestrateur local d'agents de code
   aiw projets                 liste les projets connus
   aiw import <fichier.json>   importe un lot de tickets cadrés
   aiw contexte                affiche le contexte à coller dans le chat de cadrage
+
+  aiw agents                            état des fournisseurs et des rôles
+  aiw fournisseur <id> <adaptateur>     déclare un compte
+  aiw fournisseur-retirer <id>          retire un compte
+  aiw role <rôle> <id> [replis...]      confie un rôle à un fournisseur
+  aiw juge-meme-editeur <oui|non>       autorise un éditeur à implémenter ET juger
 
 Options :
   --projet <nom>              quand plusieurs projets existent
@@ -78,6 +92,48 @@ function run(argv: string[]): string {
 
       case 'contexte':
         return showContext(handle.db, resolveProject(handle.db, projetDemande));
+
+      case 'agents':
+        return showProviders(handle.db);
+
+      case 'fournisseur': {
+        const [id, adaptateur] = reste;
+        if (!id || !adaptateur) {
+          throw new CliError(
+            `Usage : aiw fournisseur <id> <adaptateur>\n\n${showProviders(handle.db)}`,
+          );
+        }
+        addProvider(handle.db, { id, adapter: adaptateur });
+        return `Fournisseur « ${id} » déclaré.`;
+      }
+
+      case 'fournisseur-retirer': {
+        const [id] = reste;
+        if (!id) throw new CliError('Usage : aiw fournisseur-retirer <id>');
+        removeProvider(handle.db, id);
+        return `Fournisseur « ${id} » retiré.`;
+      }
+
+      case 'role': {
+        const [role, id, ...replis] = reste;
+        if (!role || !id) throw new CliError('Usage : aiw role <rôle> <id> [replis...]');
+        if (!(RUN_ROLES as readonly string[]).includes(role)) {
+          throw new CliError(`Rôle inconnu : « ${role} ». Connus : ${RUN_ROLES.join(', ')}.`);
+        }
+        assignRole(handle.db, { role: role as RunRole, provider: id, fallback: replis });
+        return `Le rôle « ${role} » est confié à « ${id} ».`;
+      }
+
+      case 'juge-meme-editeur': {
+        const [reponse] = reste;
+        if (reponse !== 'oui' && reponse !== 'non') {
+          throw new CliError('Usage : aiw juge-meme-editeur <oui|non>');
+        }
+        allowSameVendorForReview(handle.db, reponse === 'oui');
+        return reponse === 'oui'
+          ? 'Un même éditeur peut désormais implémenter et juger. Un agent qui relit sa propre production valide à peu près tout.'
+          : 'Le juge doit à nouveau venir d’un autre éditeur que l’implémenteur.';
+      }
 
       default:
         throw new CliError(`Commande inconnue : « ${commande} ».\n\n${AIDE}`);

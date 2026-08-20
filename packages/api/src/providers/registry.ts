@@ -130,11 +130,14 @@ export class ProviderRegistry {
 
     const même = implement.id === review.id;
 
+    // L'IDENTIFIANT, pas le libellé : deux comptes du même adaptateur portent
+    // le même libellé par défaut, et « Claude Code implémente et Claude Code
+    // juge » ne dirait pas lequel changer.
     return [
-      `« ${implement.label} » implémente et « ${review.label} » juge : ` +
+      `« ${implement.id} » implémente et « ${review.id} » juge : ` +
         (même ? 'le même fournisseur.' : `deux comptes, mais un seul éditeur (${implement.vendor}).`) +
         ' Un agent qui relit sa propre production valide à peu près tout. ' +
-        "Mets allow_same_vendor_for_review à true si c'est un choix assumé.",
+        "Autorise explicitement un même éditeur pour la relecture si c'est un choix assumé.",
     ];
   }
 
