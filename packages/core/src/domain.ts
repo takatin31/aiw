@@ -84,3 +84,34 @@ export const CAPABILITIES = [
   'IMAGE_GENERATION',
 ] as const;
 export type Capability = (typeof CAPABILITIES)[number];
+
+/**
+ * Statut d'un artefact produit par un ticket d'asset.
+ *
+ * Pas de « remplacé » : la version fait ce travail. L'interface affiche la
+ * dernière version, et `rejected` dit « ne pas utiliser ».
+ */
+export const ARTIFACT_STATUSES = ['draft', 'approved', 'rejected'] as const;
+export type ArtifactStatus = (typeof ARTIFACT_STATUSES)[number];
+
+/**
+ * Nature d'un message dans le fil d'un ticket.
+ *
+ * Le fil est bidirectionnel : c'est la seule surface d'échange entre l'humain
+ * et les agents. Un agent qui bute sur un choix qu'il n'a pas le droit de
+ * trancher ne peut pas attendre au milieu d'un run — il dépose sa demande, le
+ * run se termine, l'orchestrateur la publie ici et le ticket s'arrête.
+ *
+ * - `note` : texte libre humain. Ne bloque rien, et repart dans le prochain
+ *   prompt du ticket quel que soit le rôle qui tourne ensuite.
+ * - `decision_request` : posté au nom de l'agent. Tant qu'il n'est pas résolu,
+ *   le ticket est retenu et la demande apparaît dans la liste d'attention.
+ * - `decision_answer` : la réponse humaine. Elle résout la demande et libère
+ *   le ticket.
+ */
+export const COMMENT_TYPES = ['note', 'decision_request', 'decision_answer'] as const;
+export type CommentType = (typeof COMMENT_TYPES)[number];
+
+/** Qui a écrit un message du fil. */
+export const COMMENT_AUTHORS = ['human', 'agent'] as const;
+export type CommentAuthor = (typeof COMMENT_AUTHORS)[number];
