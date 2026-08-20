@@ -115,3 +115,27 @@ export type CommentType = (typeof COMMENT_TYPES)[number];
 /** Qui a écrit un message du fil. */
 export const COMMENT_AUTHORS = ['human', 'agent'] as const;
 export type CommentAuthor = (typeof COMMENT_AUTHORS)[number];
+
+/**
+ * Éditeur derrière un fournisseur.
+ *
+ * À distinguer de l'identifiant d'instance : deux abonnements Claude donnent
+ * `claude-code` et `claude-code-2`, deux identifiants pour un seul éditeur —
+ * donc un seul modèle. C'est le VENDOR qui dit si un juge est indépendant de
+ * l'implémenteur ; les opposer par identifiant laisserait passer de
+ * l'auto-évaluation.
+ *
+ * `openai` figure ici pour être reconnu et REFUSÉ comme agent : son quota est
+ * réservé au cadrage, qui se fait hors de l'outil (ADR-0002).
+ */
+export const PROVIDER_VENDORS = ['anthropic', 'google', 'openai'] as const;
+export type ProviderVendor = (typeof PROVIDER_VENDORS)[number];
+
+/**
+ * Éditeurs que l'outil ne doit jamais faire travailler.
+ *
+ * Un agent lancé sur ce compte consommerait le quota du cadrage — le plus rare
+ * et le plus cher, et le seul qui ne se rattrape pas : sans cadrage, il n'y a
+ * pas de ticket à exécuter.
+ */
+export const AGENT_FORBIDDEN_VENDORS: readonly ProviderVendor[] = ['openai'] as const;
