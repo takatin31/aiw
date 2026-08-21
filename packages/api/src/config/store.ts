@@ -3,6 +3,7 @@ import type { RunRole } from '@aiw/core';
 import type { Db } from '../db/client.js';
 import { providers, roleBindings, settings, type ProviderRow } from '../db/schema.js';
 import type { AgentProvider, ProvidersConfig } from '../providers/types.js';
+import { runAntigravity } from '../providers/antigravity.js';
 import { runClaudeCode } from '../providers/claude-code.js';
 import type { ActivitySink, AgentResult, AgentTask } from '../providers/agent.js';
 import { findAdapter, type AdapterDefinition } from './adapters.js';
@@ -33,6 +34,11 @@ function launcher(
   if (adapter.id === 'claude-code') {
     return (task, sink, signal) =>
       runClaudeCode(task, sink, { command: adapter.command, env: row.settings }, signal);
+  }
+
+  if (adapter.id === 'antigravity') {
+    return (task, sink, signal) =>
+      runAntigravity(task, sink, { command: adapter.command, env: row.settings }, signal);
   }
 
   return () => {
@@ -68,7 +74,9 @@ export class UnknownAdapter extends Error {
 export function toAgentProvider(row: ProviderRow, adapter: AdapterDefinition): AgentProvider {
   return {
     id: row.id,
-    vendor: adapter.vendor,
+    // Le modèle, quand l'adaptateur en sert plusieurs : c'est lui qui raisonne,
+    // donc lui qui décide si le juge est indépendant de l'implémenteur.
+    vendor: adapter.vendorOfModel?.(row.settings['model']) ?? adapter.vendor,
     label: row.label,
     capabilities: () => adapter.capabilities,
     /**

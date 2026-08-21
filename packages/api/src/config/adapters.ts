@@ -15,11 +15,23 @@ import type { Capability, ProviderVendor } from '@aiw/core';
 
 export interface AdapterDefinition {
   id: string;
+  /** Éditeur servi par défaut. Voir `vendorOfModel` quand l'outil en sert plusieurs. */
   vendor: ProviderVendor;
   label: string;
   /** Exécutable attendu dans le PATH. */
   command: string;
   capabilities: readonly Capability[];
+  /**
+   * L'éditeur réel derrière un modèle donné.
+   *
+   * Certains outils servent les modèles de PLUSIEURS éditeurs : Antigravity
+   * donne accès à Gemini, mais aussi à Claude et à GPT. Or l'indépendance du
+   * juge se mesure sur le modèle qui raisonne, pas sur la commande qui le
+   * lance. Sans cela, « Antigravity avec Claude Opus » jugerait le travail de
+   * Claude Code en passant pour indépendant — exactement l'auto-évaluation que
+   * toute la chaîne existe pour empêcher.
+   */
+  vendorOfModel?: (model: string | undefined) => ProviderVendor;
 }
 
 /**
@@ -55,6 +67,16 @@ export const ADAPTERS: readonly AdapterDefinition[] = [
     capabilities: [...AGENT_DE_CODE, 'VISION'],
   },
   {
+    id: 'antigravity',
+    vendor: 'google',
+    label: 'Antigravity',
+    command: 'agy',
+    // `--json-schema` impose la forme de la réponse : un verdict de juge
+    // arrive exploitable, sans interprétation de prose.
+    capabilities: [...AGENT_DE_CODE, 'VISION'],
+    vendorOfModel: antigravityVendor,
+  },
+  {
     // Présent pour être RECONNU et refusé : son quota est réservé au cadrage.
     // L'absence d'entrée aurait produit « adaptateur inconnu », un message qui
     // n'explique rien à qui essaie de brancher son compte ChatGPT.
@@ -65,6 +87,14 @@ export const ADAPTERS: readonly AdapterDefinition[] = [
     capabilities: AGENT_DE_CODE,
   },
 ];
+
+/** L'éditeur derrière un identifiant de modèle Antigravity. */
+export function antigravityVendor(model: string | undefined): ProviderVendor {
+  if (!model) return 'google';
+  if (model.startsWith('claude')) return 'anthropic';
+  if (model.startsWith('gpt')) return 'openai';
+  return 'google';
+}
 
 export function findAdapter(id: string): AdapterDefinition | undefined {
   return ADAPTERS.find((adapter) => adapter.id === id);

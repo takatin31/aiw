@@ -2,7 +2,12 @@ import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { buildArgs, interpret, quoteArg, runClaudeCode } from '../src/providers/claude-code.js';
+import {
+  buildClaudeArgs,
+  interpretClaude,
+  quoteArg,
+  runClaudeCode,
+} from '../src/providers/claude-code.js';
 import type { AgentTask } from '../src/providers/agent.js';
 
 let dossier: string;
@@ -48,14 +53,14 @@ process.stdin.on('end', () => { ${corps} });
 
 describe('construction de la commande', () => {
   it('demande une sortie JSON en mode non interactif', () => {
-    const args = buildArgs(tache());
+    const args = buildClaudeArgs(tache());
     expect(args.slice(0, 3)).toEqual(['-p', '--output-format', 'json']);
   });
 
   it('ne laisse au juge que de quoi lire', () => {
     // Un juge qui répare ce qu'il devait évaluer rendrait son propre verdict
     // vide de sens.
-    const args = buildArgs(tache({ role: 'review', allowWrite: false }));
+    const args = buildClaudeArgs(tache({ role: 'review', allowWrite: false }));
 
     expect(args).toContain('--allowedTools');
     expect(args).toContain('Read');
@@ -64,7 +69,7 @@ describe('construction de la commande', () => {
   });
 
   it('relaie le modèle et le plafond de tours', () => {
-    const args = buildArgs(tache({ model: 'opus', maxTurns: 12 }));
+    const args = buildClaudeArgs(tache({ model: 'opus', maxTurns: 12 }));
 
     expect(args).toContain('--model');
     expect(args).toContain('opus');
@@ -76,7 +81,7 @@ describe('construction de la commande', () => {
     // Windows plafonne une ligne de commande à 8191 caractères : un prompt
     // d'implémentation la dépasse dès que le ticket a du contexte.
     const long = 'x'.repeat(20_000);
-    const args = buildArgs(tache({ prompt: long }));
+    const args = buildClaudeArgs(tache({ prompt: long }));
 
     expect(args.join(' ')).not.toContain(long);
     expect(args.join(' ').length).toBeLessThan(2_000);
@@ -109,7 +114,7 @@ describe('lecture de la sortie', () => {
       usage: { input_tokens: 2, output_tokens: 4, cache_read_input_tokens: 0 },
     });
 
-    const result = interpret(sortie, '', 1800);
+    const result = interpretClaude(sortie, '', 1800);
 
     expect(result.ok).toBe(true);
     expect(result.text).toBe('Travail terminé.');
@@ -128,7 +133,7 @@ describe('lecture de la sortie', () => {
       result: 'Claude usage limit reached. Your limit will reset at 3pm.',
     });
 
-    const result = interpret(sortie, '', 500);
+    const result = interpretClaude(sortie, '', 500);
 
     expect(result.exhausted).toBe(true);
     expect(result.ok).toBe(false);
@@ -136,7 +141,7 @@ describe('lecture de la sortie', () => {
 
   it('reconnaît un épuisement survenu avant toute sortie JSON', () => {
     // Un refus pour quota arrive souvent avant que l'outil ait produit son JSON.
-    const result = interpret('', 'Error: rate limit exceeded, retry later', 200);
+    const result = interpretClaude('', 'Error: rate limit exceeded, retry later', 200);
 
     expect(result.exhausted).toBe(true);
     expect(result.ok).toBe(false);
@@ -150,7 +155,7 @@ describe('lecture de la sortie', () => {
       result: 'Le fichier src/total.ts est introuvable.',
     });
 
-    const result = interpret(sortie, '', 500);
+    const result = interpretClaude(sortie, '', 500);
 
     expect(result.exhausted).toBe(false);
     expect(result.ok).toBe(false);
@@ -158,20 +163,20 @@ describe('lecture de la sortie', () => {
   });
 
   it('survit à une sortie qui n’est pas du JSON', () => {
-    const result = interpret('Segmentation fault', '', 100);
+    const result = interpretClaude('Segmentation fault', '', 100);
 
     expect(result.ok).toBe(false);
     expect(result.error).toMatch(/Segmentation fault/);
   });
 
   it('masque les secrets qui traverseraient la sortie', () => {
-    const result = interpret('', 'ANTHROPIC_API_KEY=sk-ant-api03-abcdefghijklmnop', 100);
+    const result = interpretClaude('', 'ANTHROPIC_API_KEY=sk-ant-api03-abcdefghijklmnop', 100);
 
     expect(result.error).not.toMatch(/sk-ant-api03-abcdefghijklmnop/);
   });
 
   it('traite « pas de succès » comme un échec, même sans is_error', () => {
-    const result = interpret(JSON.stringify({ subtype: 'error_max_turns', result: '' }), '', 100);
+    const result = interpretClaude(JSON.stringify({ subtype: 'error_max_turns', result: '' }), '', 100);
     expect(result.ok).toBe(false);
   });
 });

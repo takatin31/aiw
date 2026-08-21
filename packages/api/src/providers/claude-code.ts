@@ -86,7 +86,7 @@ export function quoteArg(arg: string): string {
  */
 const OUTILS_LECTURE = ['Read', 'Grep', 'Glob'];
 
-export function buildArgs(task: AgentTask): string[] {
+export function buildClaudeArgs(task: AgentTask): string[] {
   const args = ['-p', '--output-format', 'json'];
 
   if (task.model) args.push('--model', task.model);
@@ -113,7 +113,7 @@ export async function runClaudeCode(
   signal?: AbortSignal,
 ): Promise<AgentResult> {
   const command = options.command ?? 'claude';
-  const args = buildArgs(task);
+  const args = buildClaudeArgs(task);
   const début = Date.now();
 
   // La commande passe telle quelle — c'est une invocation, parfois en
@@ -165,7 +165,7 @@ export async function runClaudeCode(
       clearTimeout(minuteur);
       signal?.removeEventListener('abort', abandon);
 
-      resolve(interpret(stdout, stderr, Date.now() - début, échec));
+      resolve(interpretClaude(stdout, stderr, Date.now() - début, échec));
     };
 
     enfant.on('close', () => terminer());
@@ -183,7 +183,7 @@ export async function runClaudeCode(
  * Exporté pour être éprouvé sans lancer l'outil : les cas qui comptent — quota
  * épuisé, JSON illisible, plantage — ne se provoquent pas à la demande.
  */
-export function interpret(
+export function interpretClaude(
   stdout: string,
   stderr: string,
   durationMs: number,
