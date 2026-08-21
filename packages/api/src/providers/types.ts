@@ -1,4 +1,5 @@
 import type { Capability, ProviderVendor, RunRole } from '@aiw/core';
+import type { ActivitySink, AgentResult, AgentTask } from './agent.js';
 
 /**
  * Ce qu'est un fournisseur pour l'orchestrateur.
@@ -32,6 +33,13 @@ export interface AgentProvider {
    * contrôle de santé vert n'est donc pas une promesse que le run aboutira.
    */
   health(): Promise<HealthStatus>;
+  /**
+   * Fait travailler l'agent.
+   *
+   * Le résultat n'est jamais pris pour argent comptant : ce que l'agent dit
+   * avoir fait est vérifié sur le diff, et jugé par un autre que lui.
+   */
+  execute(task: AgentTask, sink?: ActivitySink, signal?: AbortSignal): Promise<AgentResult>;
 }
 
 /** Ce qu'un rôle exige pour être tenu. Sert à refuser une configuration impossible. */

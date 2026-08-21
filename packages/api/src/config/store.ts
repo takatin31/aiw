@@ -3,8 +3,42 @@ import type { RunRole } from '@aiw/core';
 import type { Db } from '../db/client.js';
 import { providers, roleBindings, settings, type ProviderRow } from '../db/schema.js';
 import type { AgentProvider, ProvidersConfig } from '../providers/types.js';
+import { runClaudeCode } from '../providers/claude-code.js';
+import type { ActivitySink, AgentResult, AgentTask } from '../providers/agent.js';
 import { findAdapter, type AdapterDefinition } from './adapters.js';
 import { commandExists } from './health.js';
+
+export class UnsupportedAdapter extends Error {
+  constructor(adapter: string) {
+    super(
+      `L'adaptateur « ${adapter} » est déclaré mais aucun agent ne sait le lancer. ` +
+        'Confie ce rôle à un autre fournisseur.',
+    );
+    this.name = 'UnsupportedAdapter';
+  }
+}
+
+/**
+ * Comment lancer chaque adaptateur.
+ *
+ * Un adaptateur peut être CONNU sans être implémenté : `gemini-cli` figure au
+ * catalogue pour que sa configuration soit acceptée et vérifiée, mais rien ne
+ * sait encore l'exécuter. Mieux vaut le dire au moment du run, avec un
+ * message, que de laisser croire qu'il tournera.
+ */
+function launcher(
+  adapter: AdapterDefinition,
+  row: ProviderRow,
+): (task: AgentTask, sink?: ActivitySink, signal?: AbortSignal) => Promise<AgentResult> {
+  if (adapter.id === 'claude-code') {
+    return (task, sink, signal) =>
+      runClaudeCode(task, sink, { command: adapter.command, env: row.settings }, signal);
+  }
+
+  return () => {
+    throw new UnsupportedAdapter(adapter.id);
+  };
+}
 
 /**
  * La configuration telle qu'elle vit en base, éditable depuis l'interface.
@@ -48,6 +82,7 @@ export function toAgentProvider(row: ProviderRow, adapter: AdapterDefinition): A
         ? { available: true, detail: '' }
         : { available: false, detail: `commande « ${adapter.command} » introuvable` };
     },
+    execute: launcher(adapter, row),
   };
 }
 

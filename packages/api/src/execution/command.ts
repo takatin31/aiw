@@ -83,7 +83,7 @@ function truncate(text: string): string {
  * laisserait les autres tourner et le délai n'aurait servi à rien. Windows
  * ignore les groupes de processus, d'où `taskkill /T`.
  */
-function killTree(pid: number): void {
+export function killTree(pid: number): void {
   try {
     if (process.platform === 'win32') {
       spawn('taskkill', ['/pid', String(pid), '/T', '/F'], { windowsHide: true });

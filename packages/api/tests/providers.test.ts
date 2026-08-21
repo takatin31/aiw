@@ -37,6 +37,9 @@ function faux(id: string, vendor: ProviderVendor, options: FauxOptions = {}): Ag
       available: options.available ?? true,
       detail: options.detail ?? '',
     }),
+    execute: async () => {
+      throw new Error('ces tests ne font travailler personne');
+    },
   };
 }
 
