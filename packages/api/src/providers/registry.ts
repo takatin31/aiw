@@ -1,4 +1,4 @@
-import { AGENT_FORBIDDEN_VENDORS, RUN_ROLES, type RunRole } from '@aiw/core';
+import { RUN_ROLES, type RunRole } from '@aiw/core';
 import type { ExhaustionStore } from './exhaustion.js';
 import {
   REQUIRED_CAPABILITIES,
@@ -86,16 +86,6 @@ export class ProviderRegistry {
           continue;
         }
 
-        // Le quota du cadrage ne se rattrape pas : sans cadrage, il n'y a pas
-        // de ticket à exécuter. Aucune option ne lève cette interdiction.
-        if (AGENT_FORBIDDEN_VENDORS.includes(provider.vendor)) {
-          problems.push(
-            `rôle « ${role} » : ${provider.label} (${provider.vendor}) ne peut pas être un agent. ` +
-              'Son quota est réservé au cadrage, qui se fait hors de l’outil.',
-          );
-          continue;
-        }
-
         const available = new Set(provider.capabilities());
         const missing = required.filter((capability) => !available.has(capability));
 
@@ -161,11 +151,6 @@ export class ProviderRegistry {
       const provider = this.providers.get(id);
       if (!provider) {
         rejected.push(`${id} (inconnu)`);
-        continue;
-      }
-
-      if (AGENT_FORBIDDEN_VENDORS.includes(provider.vendor)) {
-        rejected.push(`${provider.label} (réservé au cadrage)`);
         continue;
       }
 

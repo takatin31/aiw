@@ -77,14 +77,12 @@ export const ADAPTERS: readonly AdapterDefinition[] = [
     vendorOfModel: antigravityVendor,
   },
   {
-    // Présent pour être RECONNU et refusé : son quota est réservé au cadrage.
-    // L'absence d'entrée aurait produit « adaptateur inconnu », un message qui
-    // n'explique rien à qui essaie de brancher son compte ChatGPT.
     id: 'codex-cli',
     vendor: 'openai',
     label: 'Codex CLI',
     command: 'codex',
-    capabilities: AGENT_DE_CODE,
+    // Seule ligne de commande de cette machine qui sache produire une image.
+    capabilities: [...AGENT_DE_CODE, 'VISION', 'IMAGE_GENERATION'],
   },
 ];
 

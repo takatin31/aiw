@@ -5,6 +5,7 @@ import { providers, roleBindings, settings, type ProviderRow } from '../db/schem
 import type { AgentProvider, ProvidersConfig } from '../providers/types.js';
 import { runAntigravity } from '../providers/antigravity.js';
 import { runClaudeCode } from '../providers/claude-code.js';
+import { runCodex } from '../providers/codex.js';
 import type { ActivitySink, AgentResult, AgentTask } from '../providers/agent.js';
 import { findAdapter, type AdapterDefinition } from './adapters.js';
 import { commandExists } from './health.js';
@@ -34,6 +35,11 @@ function launcher(
   if (adapter.id === 'claude-code') {
     return (task, sink, signal) =>
       runClaudeCode(task, sink, { command: adapter.command, env: row.settings }, signal);
+  }
+
+  if (adapter.id === 'codex-cli') {
+    return (task, sink, signal) =>
+      runCodex(task, sink, { command: adapter.command, env: row.settings }, signal);
   }
 
   if (adapter.id === 'antigravity') {

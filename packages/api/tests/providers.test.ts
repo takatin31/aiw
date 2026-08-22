@@ -104,30 +104,44 @@ describe('séparation implémenteur / juge', () => {
   });
 });
 
-describe('éditeur réservé au cadrage', () => {
-  it('refuse openai comme agent, sans échappatoire', () => {
-    // Son quota ne se rattrape pas : sans cadrage, il n'y a pas de ticket à
-    // exécuter. Aucune option ne lève cette interdiction.
-    registry.register(faux('chatgpt', 'openai'));
+describe('openai comme agent', () => {
+  it('est un fournisseur comme un autre', () => {
+    // L'interdiction a ete levee : le meme compte sert au cadrage ET d'agent,
+    // notamment parce que Codex est la seule ligne de commande de cette
+    // machine qui sache produire une image. Le quota du cadrage devient donc
+    // consommable par un run — c'est un choix assume.
+    registry.register(faux('codex', 'openai'));
     registry.register(faux('gemini', 'google'));
 
-    const config: ProvidersConfig = {
-      roles: { implement: { provider: 'chatgpt' }, review: { provider: 'gemini' } },
-      constraints: { allow_same_vendor_for_review: true },
-    };
-
-    expect(() => registry.validate(config)).toThrow(/réservé au cadrage|ne peut pas être un agent/);
+    expect(() =>
+      registry.validate({
+        roles: { implement: { provider: 'codex' }, review: { provider: 'gemini' } },
+      }),
+    ).not.toThrow();
   });
 
-  it('l’écarte aussi de la chaîne de repli', async () => {
-    registry.register(faux('chatgpt', 'openai'));
+  it('reste dans la chaine de repli', async () => {
+    registry.register(faux('codex', 'openai'));
     registry.register(faux('gemini', 'google'));
 
     const chain = await registry.resolveChain('implement', {
-      roles: { implement: { provider: 'gemini', fallback: ['chatgpt'] } },
+      roles: { implement: { provider: 'gemini', fallback: ['codex'] } },
     });
 
-    expect(chain.map((p) => p.id)).toEqual(['gemini']);
+    expect(chain.map((p) => p.id)).toEqual(['gemini', 'codex']);
+  });
+
+  it('reste soumis a la separation des editeurs', () => {
+    // La levee ne touche QUE l'interdiction : un codex qui jugerait du codex
+    // resterait de l'auto-evaluation.
+    registry.register(faux('codex', 'openai'));
+    registry.register(faux('codex-2', 'openai'));
+
+    expect(() =>
+      registry.validate({
+        roles: { implement: { provider: 'codex' }, review: { provider: 'codex-2' } },
+      }),
+    ).toThrow(/un seul éditeur \(openai\)/);
   });
 });
 

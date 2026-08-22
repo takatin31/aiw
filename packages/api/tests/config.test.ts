@@ -148,15 +148,13 @@ describe('édition validée', () => {
     expect(() => allowSameVendorForReview(handle.db, false)).toThrow(ConfigEditError);
   });
 
-  it('refuse un openai comme agent, même en titulaire d’un rôle', () => {
-    addProvider(handle.db, { id: 'chatgpt', adapter: 'codex-cli' });
+  it('accepte codex comme titulaire d’un role', () => {
+    // L'interdiction est levee : le compte du cadrage peut aussi travailler.
+    addProvider(handle.db, { id: 'codex', adapter: 'codex-cli' });
     addProvider(handle.db, { id: 'gemini', adapter: 'gemini-cli' });
 
-    const found = problemes(() =>
-      assignRole(handle.db, { role: 'implement', provider: 'chatgpt' }),
-    ).join('\n');
-
-    expect(found).toMatch(/réservé au cadrage/);
+    expect(() => assignRole(handle.db, { role: 'implement', provider: 'codex' })).not.toThrow();
+    expect(() => assignRole(handle.db, { role: 'review', provider: 'gemini' })).not.toThrow();
   });
 });
 

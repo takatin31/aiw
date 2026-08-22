@@ -125,17 +125,10 @@ export type CommentAuthor = (typeof COMMENT_AUTHORS)[number];
  * l'implémenteur ; les opposer par identifiant laisserait passer de
  * l'auto-évaluation.
  *
- * `openai` figure ici pour être reconnu et REFUSÉ comme agent : son quota est
- * réservé au cadrage, qui se fait hors de l'outil (ADR-0002).
+ * `openai` en fait partie : le cadrage se fait hors de l'outil (ADR-0002) mais
+ * le même compte sert aussi d'agent, notamment parce que Codex est la seule
+ * ligne de commande de cette machine qui sache produire des images.
  */
 export const PROVIDER_VENDORS = ['anthropic', 'google', 'openai'] as const;
 export type ProviderVendor = (typeof PROVIDER_VENDORS)[number];
 
-/**
- * Éditeurs que l'outil ne doit jamais faire travailler.
- *
- * Un agent lancé sur ce compte consommerait le quota du cadrage — le plus rare
- * et le plus cher, et le seul qui ne se rattrape pas : sans cadrage, il n'y a
- * pas de ticket à exécuter.
- */
-export const AGENT_FORBIDDEN_VENDORS: readonly ProviderVendor[] = ['openai'] as const;
