@@ -1,6 +1,7 @@
 import { mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { openDatabase, type Database$ } from './db/client.js';
+import { tickets } from './db/schema.js';
 import {
   CliError,
   createProject,
@@ -10,7 +11,14 @@ import {
   resolveProject,
   showContext,
   showProviders,
+  definirCommande,
+  mettreEnFile,
+  protegerChemins,
 } from './cli/commands.js';
+import { Scheduler } from './orchestrator/scheduler.js';
+import { ProviderRegistry } from './providers/registry.js';
+import { ExhaustionStore } from './providers/exhaustion.js';
+import { loadProviders, loadProvidersConfig } from './config/store.js';
 import {
   addProvider,
   allowSameVendorForReview,
@@ -40,6 +48,11 @@ const AIDE = `aiw — orchestrateur local d'agents de code
   aiw role <rôle> <id> [replis...]      confie un rôle à un fournisseur
   aiw juge-meme-editeur <oui|non>       autorise un éditeur à implémenter ET juger
 
+  aiw commande <contrôle> "<cmd>"       configure un contrôle mécanique
+  aiw proteger "<motif>" [...]          fige des fichiers après la phase spec
+  aiw ready <réf>                       met un ticket en file — LA décision humaine
+  aiw lancer [--une-passe]              démarre l'ordonnanceur
+
 Options :
   --projet <nom>              quand plusieurs projets existent
   --db <chemin>               base à utiliser (défaut : .aiw/aiw.db)
@@ -63,7 +76,65 @@ function open(chemin: string): Database$ {
   return openDatabase({ file: absolu });
 }
 
-function run(argv: string[]): string {
+/**
+ * Démarre l'ordonnanceur et rend la main quand il n'a plus rien à faire.
+ *
+ * L'activité est écrite au fil de l'eau : un processus qui travaille en
+ * silence pendant vingt minutes est indiscernable d'un processus bloqué.
+ */
+async function lancer(handle: Database$, unePasse: boolean): Promise<string> {
+  const project = resolveProject(handle.db);
+  const registry = new ProviderRegistry(new ExhaustionStore(handle.db));
+  for (const provider of loadProviders(handle.db)) registry.register(provider);
+
+  const config = loadProvidersConfig(handle.db);
+  registry.validate(config);
+
+  const scheduler = new Scheduler({
+    db: handle.db,
+    projectId: project.id,
+    registry,
+    providersConfig: config,
+    worktreeRoot: resolve('.aiw/worktrees'),
+    pollMs: 2_000,
+  });
+
+  process.stdout.write(`Ordonnanceur démarré sur « ${project.name} ».\n`);
+  await scheduler.start();
+
+  let dernierMotif: string | null = null;
+  const phases = new Map<string, string>();
+
+  for (;;) {
+    await new Promise((r) => setTimeout(r, 1_000));
+
+    // Sans ce suivi, un ticket qui traverse la chaîne pendant vingt minutes
+    // n'écrit pas une ligne, et le terminal est indiscernable d'un processus
+    // bloqué. C'est le premier réflexe : « est-ce que ça tourne encore ? »
+    for (const ticket of handle.db.select().from(tickets).all()) {
+      const connue = phases.get(ticket.reference);
+      if (connue !== ticket.phase) {
+        phases.set(ticket.reference, ticket.phase);
+        if (connue !== undefined) {
+          process.stdout.write(`${ticket.reference} : ${connue} → ${ticket.phase}\n`);
+        }
+      }
+    }
+
+    const motif = scheduler.idleReason;
+    if (motif !== dernierMotif) {
+      dernierMotif = motif;
+      if (motif) process.stdout.write(`En attente : ${motif}\n`);
+    }
+
+    if (unePasse && scheduler.enVol === 0 && motif !== null) break;
+  }
+
+  await scheduler.stop();
+  return 'Ordonnanceur arrêté.';
+}
+
+async function run(argv: string[]): Promise<string> {
   const args = [...argv];
   const projetDemande = takeOption(args, 'projet');
   const base = takeOption(args, 'db') ?? '.aiw/aiw.db';
@@ -72,6 +143,16 @@ function run(argv: string[]): string {
   if (!commande || commande === '--help' || commande === '-h') return AIDE;
 
   const handle = open(base);
+
+  // `lancer` tient le processus : il ne peut pas fermer la base en sortant du
+  // bloc, contrairement à toutes les autres commandes.
+  if (commande === 'lancer') {
+    try {
+      return await lancer(handle, reste.includes('--une-passe'));
+    } finally {
+      handle.close();
+    }
+  }
 
   try {
     switch (commande) {
@@ -135,6 +216,30 @@ function run(argv: string[]): string {
           : 'Le juge doit à nouveau venir d’un autre éditeur que l’implémenteur.';
       }
 
+      case 'ready': {
+        const [reference] = reste;
+        if (!reference) throw new CliError('Usage : aiw ready <réf>');
+        return mettreEnFile(handle.db, resolveProject(handle.db, projetDemande), reference);
+      }
+
+      case 'commande': {
+        const [gate, ...cmd] = reste;
+        if (!gate || cmd.length === 0) {
+          throw new CliError('Usage : aiw commande <contrôle> "<cmd>"');
+        }
+        return definirCommande(
+          handle.db,
+          resolveProject(handle.db, projetDemande),
+          gate,
+          cmd.join(' '),
+        );
+      }
+
+      case 'proteger': {
+        if (reste.length === 0) throw new CliError('Usage : aiw proteger "<motif>" [...]');
+        return protegerChemins(handle.db, resolveProject(handle.db, projetDemande), reste);
+      }
+
       default:
         throw new CliError(`Commande inconnue : « ${commande} ».\n\n${AIDE}`);
     }
@@ -144,7 +249,7 @@ function run(argv: string[]): string {
 }
 
 try {
-  process.stdout.write(`${run(process.argv.slice(2))}\n`);
+  process.stdout.write(`${await run(process.argv.slice(2))}\n`);
 } catch (error) {
   const message = explain(error);
 

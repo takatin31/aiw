@@ -4,7 +4,6 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   buildAgyArgs,
-  extractJson,
   interpretAgy,
   pointerPrompt,
   runAntigravity,
@@ -140,11 +139,27 @@ describe('lecture de la réponse', () => {
     expect(result.exhausted).toBe(true);
   });
 
-  it('retrouve un JSON entouré de texte', () => {
-    // Un modèle à qui l'on impose un schéma répond parfois dans un bloc de
-    // code : refuser cette forme perdrait un verdict valide.
-    const trouvé = extractJson('Voici le verdict :\n```json\n{"verdict":"approved"}\n```\n');
-    expect(trouvé).toEqual({ verdict: 'approved' });
+  it('lit une réponse qui contient elle-même un bloc markdown', () => {
+    // LE bug du premier run réel. Le verdict du juge arrive dans un bloc
+    // ```json À L'INTÉRIEUR du champ « response ». Chercher un bloc dans
+    // l'enveloppe attrapait ce bloc intérieur, échouait à le parser — ses
+    // guillemets y sont échappés — et transformait un verdict parfaitement
+    // valide en « réponse illisible ».
+    const sortie = JSON.stringify({
+      conversation_id: 'x',
+      status: 'SUCCESS',
+      response: '```json\n{\n  "verdict": "approved",\n  "reason": "tout y est"\n}\n```\n',
+    });
+
+    const result = interpretAgy(sortie, '', 100);
+
+    expect(result.ok).toBe(true);
+    expect(result.text).toMatch(/"verdict": "approved"/);
+  });
+
+  it('retrouve son enveloppe malgré des lignes de journal en amont', () => {
+    const sortie = `Fetching models...\n${JSON.stringify({ status: 'SUCCESS', response: 'ok' })}`;
+    expect(interpretAgy(sortie, '', 100).ok).toBe(true);
   });
 
   it('survit à une réponse illisible', () => {

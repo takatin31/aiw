@@ -1,11 +1,19 @@
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { and, eq } from 'drizzle-orm';
 import type { RunRole, TicketPhase } from '@aiw/core';
 import type { Db } from '../db/client.js';
 import { events, gates as gatesTable, projects, runs, tickets, verdicts } from '../db/schema.js';
 import type { GateResult } from '../execution/gates.js';
-import { addWorktree, listWorktrees, pruneWorktrees, removeWorktree } from '../execution/git.js';
+import {
+  addWorktree,
+  archiveBranch,
+  branchExists,
+  listWorktrees,
+  pruneWorktrees,
+  removeWorktree,
+  samePath,
+} from '../execution/git.js';
 import { ExhaustionStore } from '../providers/exhaustion.js';
 import type { ProviderLock } from '../providers/lock.js';
 import type { ProviderRegistry } from '../providers/registry.js';
@@ -82,16 +90,58 @@ export async function executeTicket(options: ExecuteOptions): Promise<ExecuteRes
 
   mkdirSync(options.worktreeRoot, { recursive: true });
 
-  // Un arrêt brutal laisse des enregistrements sans dossier ; git refuse alors
-  // de recréer un worktree au même endroit, et le ticket échouerait pour une
-  // raison sans rapport avec lui.
-  await pruneWorktrees(project.repoPath);
+  let worktree;
+  try {
+    // Un arrêt brutal laisse des enregistrements sans dossier ; git refuse alors
+    // de recréer un worktree au même endroit, et le ticket échouerait pour une
+    // raison sans rapport avec lui.
+    await pruneWorktrees(project.repoPath);
 
-  if ((await listWorktrees(project.repoPath)).includes(chemin)) {
-    await removeWorktree(project.repoPath, chemin);
+    const connus = await listWorktrees(project.repoPath);
+    if (connus.some((existant) => samePath(existant, chemin))) {
+      await removeWorktree(project.repoPath, chemin);
+    }
+
+    // Le dossier peut survivre à l'oubli de son enregistrement — après un
+    // `prune`, par exemple. git refuse alors d'écrire dans un emplacement
+    // occupé, et le ticket échouerait pour un reste de la fois précédente.
+    rmSync(chemin, { recursive: true, force: true });
+
+    // Une relance retombe sur la branche de la fois précédente. La créer
+    // échouerait — « a branch named … already exists » — et le ticket
+    // repartirait en boucle sans que rien ne le dise. On range l'ancienne de
+    // côté : elle a coûté du quota, l'écraser en silence serait la perdre.
+    if (await branchExists(project.repoPath, branche)) {
+      const archive = await archiveBranch(project.repoPath, branche);
+      journaliser(db, project.id, ticketId, 'ticket.activity', {
+        text: `travail précédent rangé sous « ${archive} »`,
+      });
+    }
+
+    worktree = await addWorktree(project.repoPath, chemin, branche);
+  } catch (error) {
+    // Sans ce rattrapage, l'échec remonte au scheduler qui l'avale, relâche la
+    // réservation, et retente au cycle suivant — indéfiniment, en silence.
+    const message = error instanceof Error ? error.message : String(error);
+
+    db.update(tickets)
+      .set({
+        phase: 'needs_human',
+        holdReason: `Impossible d'ouvrir l'espace de travail du ticket :
+
+${message}`,
+        updatedAt: new Date(),
+      })
+      .where(eq(tickets.id, ticketId))
+      .run();
+
+    journaliser(db, project.id, ticketId, 'ticket.phase_changed', {
+      from: 'ready',
+      to: 'needs_human',
+    });
+
+    return { phase: 'needs_human', holdReason: message };
   }
-
-  const worktree = await addWorktree(project.repoPath, chemin, branche);
 
   db.update(tickets)
     .set({ branch: branche, baseCommit: worktree.baseCommit, phase: 'implement', updatedAt: new Date() })

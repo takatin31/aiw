@@ -392,3 +392,62 @@ describe('deux ordonnanceurs', () => {
     expect(spec).toHaveLength(1);
   });
 });
+
+describe('relance d’un ticket', () => {
+  it('repart proprement quand la branche du run précédent existe', async () => {
+    // Le bug du premier run réel : « a branch named aiw/PP-1 already exists ».
+    // Le service levait, l'ordonnanceur avalait, relachait la reservation et
+    // retentait au cycle suivant — dix minutes de boucle silencieuse.
+    ticket('PP-1');
+
+    const travailleur = (id: string, vendor: 'anthropic' | 'google') =>
+      agent(id, vendor, (task) => {
+        const chemin = join(task.worktreePath, 'src', 'panier.ts');
+        writeFileSync(chemin, `export const x = "${task.role}";
+`);
+      });
+
+    const premier = scheduler([travailleur('claude', 'anthropic'), travailleur('agy', 'google')]);
+    await premier.start();
+    await jusqua(() => phaseDe('PP-1') === 'done', 20_000);
+    await premier.stop();
+
+    // On remet le ticket en file, exactement comme le ferait « aiw ready ».
+    handle.db
+      .update(tickets)
+      .set({ phase: 'ready', claimedAt: null })
+      .where(eq(tickets.reference, 'PP-1'))
+      .run();
+
+    const second = scheduler([travailleur('claude', 'anthropic'), travailleur('agy', 'google')]);
+    await second.start();
+    await jusqua(() => phaseDe('PP-1') === 'done', 20_000);
+    await second.stop();
+
+    // Et le travail de la premiere passe n'a pas disparu : il a ete range.
+    const branches = execFileSync('git', ['branch', '--list', 'aiw/PP-1-precedent-*'], {
+      cwd: depot,
+      encoding: 'utf8',
+    });
+    expect(branches).toMatch(/precedent-1/);
+    // Deux passes completes : le delai par defaut de vitest ne suffit pas.
+  }, 60_000);
+
+  it('arrete un ticket qu’il ne parvient pas a lancer, au lieu de boucler', async () => {
+    // Une file qui echoue en boucle est indiscernable d'une file a l'arret.
+    ticket('PP-1');
+
+    const s = scheduler([agent('claude', 'anthropic', () => {}), agent('agy', 'google', () => {})], {
+      // Un dossier de travail impossible a creer : le worktree ne s'ouvrira pas.
+      worktreeRoot: join(depot, 'src', 'panier.ts', 'sous-dossier'),
+    });
+
+    await s.start();
+    await jusqua(() => phaseDe('PP-1') !== 'ready', 20_000);
+    await s.stop();
+
+    const relu = handle.db.select().from(tickets).where(eq(tickets.reference, 'PP-1')).all()[0]!;
+    expect(['needs_human', 'blocked']).toContain(relu.phase);
+    expect(relu.holdReason).toBeTruthy();
+  }, 30_000);
+});

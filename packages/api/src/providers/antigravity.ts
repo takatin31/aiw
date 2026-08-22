@@ -49,18 +49,34 @@ function detectExhaustion(text: string): boolean {
 }
 
 /**
- * Extrait le JSON d'une réponse qui peut l'entourer de texte.
+ * Lit l'ENVELOPPE rendue par agy.
  *
- * Un modèle à qui l'on impose un schéma répond parfois dans un bloc de code.
- * Refuser cette forme perdrait un verdict parfaitement valide.
+ * Strictement du JSON, jamais une extraction de bloc markdown : la réponse de
+ * l'agent est un CHAMP de cette enveloppe, et elle contient elle-même souvent
+ * un bloc ```json — le verdict du juge, par exemple. Chercher un bloc dans
+ * l'enveloppe attrapait ce bloc intérieur, échouait à le parser (ses guillemets
+ * y sont échappés), et transformait un verdict parfaitement valide en « réponse
+ * illisible ». Découvert au premier run réel, invisible en test tant que la
+ * réponse simulée ne contenait pas elle-même de bloc.
+ *
+ * L'extraction du bloc markdown a bien lieu — mais plus loin, sur la réponse
+ * seule, dans `parseVerdict`.
  */
-export function extractJson(text: string): unknown | null {
-  const bloc = text.match(/```(?:json)?\s*([\s\S]*?)```/);
-  const candidat = (bloc?.[1] ?? text).trim();
+export function parseEnvelope(stdout: string): AgyResponse | null {
+  const texte = stdout.trim();
 
   try {
-    return JSON.parse(candidat);
+    return JSON.parse(texte) as AgyResponse;
   } catch {
+    // L'outil peut précéder son JSON de quelques lignes de journal : on retient
+    // la dernière ligne qui en est.
+    for (const ligne of texte.split('\n').reverse()) {
+      try {
+        return JSON.parse(ligne.trim()) as AgyResponse;
+      } catch {
+        continue;
+      }
+    }
     return null;
   }
 }
@@ -223,7 +239,7 @@ export function interpretAgy(
     durationMs,
   };
 
-  const parsed = extractJson(stdout) as AgyResponse | null;
+  const parsed = parseEnvelope(stdout);
 
   if (!parsed) {
     return {

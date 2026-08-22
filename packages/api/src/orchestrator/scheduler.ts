@@ -302,9 +302,24 @@ export class Scheduler {
         worktreeRoot: this.options.worktreeRoot,
         signal: controller.signal,
       });
-    } catch {
-      // executeTicket écrit déjà l'issue du ticket : il n'y a rien à ajouter,
-      // et laisser remonter arrêterait la file.
+    } catch (error) {
+      // executeTicket écrit lui-même l'issue de tout ce qu'il sait nommer.
+      // Ce qui arrive ici lui a échappé — et laisser le ticket en « ready »
+      // le ferait retenter au cycle suivant, indéfiniment et sans un mot.
+      // Une file qui échoue en boucle est indiscernable d'une file à l'arrêt.
+      const message = error instanceof Error ? error.message : String(error);
+
+      this.options.db
+        .update(tickets)
+        .set({
+          phase: 'blocked',
+          holdReason: `Le ticket n'a pas pu être lancé :
+
+${message}`,
+          updatedAt: new Date(),
+        })
+        .where(and(eq(tickets.id, ticket.id), eq(tickets.phase, 'ready')))
+        .run();
     } finally {
       this.actifs.delete(ticket.id);
 

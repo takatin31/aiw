@@ -1,8 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import type { Db } from '../db/client.js';
-import { projects, type ProjectRow } from '../db/schema.js';
+import { projects, tickets, type ProjectRow } from '../db/schema.js';
 import { generateContext } from '../context/render.js';
 import { importFromText } from '../import/apply.js';
 import { ImportError } from '../import/contract.js';
@@ -16,6 +16,7 @@ import {
 } from '../config/edit.js';
 import { loadProvidersConfig, loadProviders } from '../config/store.js';
 import { ExhaustionStore } from '../providers/exhaustion.js';
+import type { GateKind } from '@aiw/core';
 
 /**
  * Ce que font les commandes, séparé de la façon dont on les appelle.
@@ -160,6 +161,54 @@ export function showProviders(db: Db): string {
   }
 
   return lignes.join('\n');
+}
+
+/**
+ * Met un ticket en file.
+ *
+ * C'est LA décision humaine du système : l'ordonnanceur ne prend que « ready »,
+ * et rien d'autre ne l'y amène.
+ */
+export function mettreEnFile(db: Db, project: ProjectRow, reference: string): string {
+  const ticket = db
+    .select()
+    .from(tickets)
+    .where(and(eq(tickets.projectId, project.id), eq(tickets.reference, reference)))
+    .all()[0];
+
+  if (!ticket) throw new CliError(`Aucun ticket « ${reference} » dans « ${project.name} ».`);
+  if (ticket.phase === 'ready') return `« ${reference} » est déjà en file.`;
+
+  db.update(tickets)
+    .set({ phase: 'ready', holdReason: null, claimedAt: null, updatedAt: new Date() })
+    .where(eq(tickets.id, ticket.id))
+    .run();
+
+  return `« ${reference} » passe de « ${ticket.phase} » à « ready ».`;
+}
+
+/** Configure la commande d'un contrôle mécanique. Absente = contrôle sauté. */
+export function definirCommande(db: Db, project: ProjectRow, gate: string, commande: string): string {
+  const connus = ['tests', 'typecheck', 'build', 'lint'];
+  if (!connus.includes(gate)) {
+    throw new CliError(`Contrôle inconnu : « ${gate} ». Connus : ${connus.join(', ')}.`);
+  }
+
+  db.update(projects)
+    .set({ commands: { ...project.commands, [gate as GateKind]: commande } })
+    .where(eq(projects.id, project.id))
+    .run();
+
+  return `Le contrôle « ${gate} » lancera : ${commande}`;
+}
+
+/** Ajoute un motif de fichiers figés après la phase spec. */
+export function protegerChemins(db: Db, project: ProjectRow, motifs: string[]): string {
+  const fusion = [...new Set([...project.protectedPaths, ...motifs])];
+
+  db.update(projects).set({ protectedPaths: fusion }).where(eq(projects.id, project.id)).run();
+
+  return `Chemins protégés : ${fusion.join(', ')}`;
 }
 
 /** Met une erreur attendue en forme pour le terminal. */

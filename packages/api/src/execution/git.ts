@@ -41,6 +41,38 @@ export async function isRepo(path: string): Promise<boolean> {
   }
 }
 
+/** La branche existe-t-elle déjà, sous ce nom exact ? */
+export async function branchExists(repoPath: string, branch: string): Promise<boolean> {
+  try {
+    await git(['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`], repoPath);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Écarte une branche existante sous un nouveau nom.
+ *
+ * Relancer un ticket doit repartir du commit de base, mais le travail déjà
+ * produit a coûté du quota : l'écraser en silence serait le perdre. On le
+ * range de côté, on n'en parle plus, et il reste récupérable.
+ *
+ * Le suffixe est collé par un TIRET, jamais par une barre : « aiw/PP-1/… »
+ * ferait de « aiw/PP-1 » un répertoire de références, et git refuserait dès
+ * lors d'y recréer une branche du même nom — « cannot lock ref … exists ».
+ * L'archivage aurait empêché la relance qu'il devait rendre possible.
+ */
+export async function archiveBranch(repoPath: string, branch: string): Promise<string> {
+  let n = 1;
+  while (await branchExists(repoPath, `${branch}-precedent-${n}`)) n += 1;
+
+  const archive = `${branch}-precedent-${n}`;
+  await git(['branch', '-m', branch, archive], repoPath);
+
+  return archive;
+}
+
 export interface Worktree {
   path: string;
   branch: string;
@@ -81,6 +113,24 @@ export async function removeWorktree(repoPath: string, path: string): Promise<vo
  */
 export async function pruneWorktrees(repoPath: string): Promise<void> {
   await git(['worktree', 'prune'], repoPath);
+}
+
+/**
+ * Compare deux chemins tels que les rendent des sources différentes.
+ *
+ * git normalise en barres obliques (« C:/Users/… ») là où `path.join` produit
+ * des barres inverses. Comparer sans normaliser faisait échouer la
+ * reconnaissance d'un worktree existant, qui n'était donc jamais retiré — et
+ * la relance butait sur « already exists ». Windows ignore par ailleurs la
+ * casse des chemins.
+ */
+export function samePath(a: string, b: string): boolean {
+  const net = (p: string) => {
+    const normalisé = p.replaceAll('\\', '/').replace(/\/+$/, '');
+    return process.platform === 'win32' ? normalisé.toLowerCase() : normalisé;
+  };
+
+  return net(a) === net(b);
 }
 
 export async function listWorktrees(repoPath: string): Promise<string[]> {
