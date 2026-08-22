@@ -19,6 +19,7 @@ import { Scheduler } from './orchestrator/scheduler.js';
 import { ProviderRegistry } from './providers/registry.js';
 import { ExhaustionStore } from './providers/exhaustion.js';
 import { loadProviders, loadProvidersConfig } from './config/store.js';
+import { createServer } from './http/server.js';
 import {
   addProvider,
   allowSameVendorForReview,
@@ -52,6 +53,7 @@ const AIDE = `aiw — orchestrateur local d'agents de code
   aiw proteger "<motif>" [...]          fige des fichiers après la phase spec
   aiw ready <réf>                       met un ticket en file — LA décision humaine
   aiw lancer [--une-passe]              démarre l'ordonnanceur
+  aiw serveur [--port 4319]             sert l'API, ordonnanceur compris
 
 Options :
   --projet <nom>              quand plusieurs projets existent
@@ -134,6 +136,55 @@ async function lancer(handle: Database$, unePasse: boolean): Promise<string> {
   return 'Ordonnanceur arrêté.';
 }
 
+/**
+ * Sert l'API, et fait tourner l'ordonnanceur avec elle.
+ *
+ * Les deux vont ensemble : une interface qui afficherait un état sans que rien
+ * n'avance serait un tableau de bord de voiture à l'arrêt.
+ */
+async function serveur(handle: Database$, port: number): Promise<string> {
+  const project = resolveProject(handle.db);
+  const registry = new ProviderRegistry(new ExhaustionStore(handle.db));
+  for (const provider of loadProviders(handle.db)) registry.register(provider);
+
+  const config = loadProvidersConfig(handle.db);
+  registry.validate(config);
+
+  const scheduler = new Scheduler({
+    db: handle.db,
+    projectId: project.id,
+    registry,
+    providersConfig: config,
+    worktreeRoot: resolve('.aiw/worktrees'),
+    pollMs: 2_000,
+  });
+
+  const app = createServer({ db: handle.db, projectId: project.id, scheduler });
+
+  await scheduler.start();
+  await app.listen({ port, host: '127.0.0.1' });
+
+  process.stdout.write(`API sur http://127.0.0.1:${port} — projet « ${project.name} ».\n`);
+  process.stdout.write('Ctrl+C pour arrêter.\n');
+
+  // L'ordre compte : on ferme d'abord la porte d'entrée, puis on attend ce qui
+  // travaille encore. L'inverse laisserait arriver une action sur un
+  // ordonnanceur déjà arrêté.
+  await new Promise<void>((resolve) => {
+    const arreter = () => {
+      void app
+        .close()
+        .then(() => scheduler.stop())
+        .then(() => resolve());
+    };
+
+    process.once('SIGINT', arreter);
+    process.once('SIGTERM', arreter);
+  });
+
+  return 'Serveur arrêté.';
+}
+
 async function run(argv: string[]): Promise<string> {
   const args = [...argv];
   const projetDemande = takeOption(args, 'projet');
@@ -146,6 +197,20 @@ async function run(argv: string[]): Promise<string> {
 
   // `lancer` tient le processus : il ne peut pas fermer la base en sortant du
   // bloc, contrairement à toutes les autres commandes.
+  if (commande === 'serveur') {
+    const port = Number(takeOption(reste, 'port') ?? 4319);
+    if (!Number.isInteger(port) || port < 1 || port > 65535) {
+      handle.close();
+      throw new CliError('Le port doit être un entier entre 1 et 65535.');
+    }
+
+    try {
+      return await serveur(handle, port);
+    } finally {
+      handle.close();
+    }
+  }
+
   if (commande === 'lancer') {
     try {
       return await lancer(handle, reste.includes('--une-passe'));

@@ -181,17 +181,31 @@ export function ticketSnapshot(db: Db, projectId: string, reference: string): Ti
 
   const ids = lignes.map((run) => run.id);
 
-  // Les contrôles du DERNIER run seulement : ceux des tentatives précédentes
-  // ont été corrigés, et les afficher ferait croire à des échecs en cours.
-  const dernier = lignes.at(-1);
-  const gateViews: GateView[] = dernier
-    ? db
-        .select()
-        .from(gates)
-        .where(eq(gates.runId, dernier.id))
-        .all()
-        .map((gate) => ({ kind: gate.kind, ok: gate.passed, detail: extrait(gate.output) }))
-    : [];
+  /*
+   * Les contrôles du dernier run QUI EN A.
+   *
+   * Pas simplement du dernier run : celui-ci est presque toujours la relecture,
+   * qui ne lance aucun contrôle. Prendre le dernier tout court rendait une
+   * liste vide sur un ticket parfaitement vérifié — constaté sur le premier
+   * ticket mené jusqu'à « done ».
+   *
+   * Ceux des tentatives précédentes restent écartés : ils ont été corrigés, et
+   * les afficher ferait croire à des échecs en cours.
+   */
+  let gateViews: GateView[] = [];
+
+  for (const run of [...lignes].reverse()) {
+    const trouvés = db.select().from(gates).where(eq(gates.runId, run.id)).all();
+
+    if (trouvés.length > 0) {
+      gateViews = trouvés.map((gate) => ({
+        kind: gate.kind,
+        ok: gate.passed,
+        detail: extrait(gate.output),
+      }));
+      break;
+    }
+  }
 
   const verdictRow =
     ids.length > 0

@@ -47,6 +47,8 @@ export class Scheduler {
   private running = false;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private readonly actifs = new Map<string, AbortController>();
+  /** Les exécutions en vol, pour pouvoir les attendre à l'arrêt. */
+  private readonly enCours = new Set<Promise<void>>();
   private readonly lock = new ProviderLock();
   private readonly exhaustion: ExhaustionStore;
 
@@ -85,12 +87,27 @@ export class Scheduler {
     void this.tick();
   }
 
+  /**
+   * Arrête la file et ATTEND ce qui tourne encore.
+   *
+   * Rendre la main pendant qu'une exécution est en vol laissait celle-ci écrire
+   * dans une base que l'appelant venait de fermer — « the database connection
+   * is not open », une exception hors de toute pile de test, impossible à
+   * rattacher à son ticket. L'abandon tue les processus d'agent, donc l'attente
+   * est courte ; elle est plafonnée pour qu'un adaptateur récalcitrant ne
+   * bloque jamais un arrêt.
+   */
   async stop(): Promise<void> {
     this.running = false;
     if (this.timer) clearTimeout(this.timer);
 
     for (const controller of this.actifs.values()) controller.abort();
+
+    const plafond = new Promise<void>((resolve) => setTimeout(resolve, 10_000));
+    await Promise.race([Promise.allSettled([...this.enCours]), plafond]);
+
     this.actifs.clear();
+    this.enCours.clear();
   }
 
   /**
@@ -168,7 +185,11 @@ export class Scheduler {
 
     try {
       const candidat = await this.claimNext();
-      if (candidat) void this.execute(candidat);
+      if (candidat) {
+        const travail = this.execute(candidat);
+        this.enCours.add(travail);
+        void travail.finally(() => this.enCours.delete(travail));
+      }
     } catch {
       // Une inspection ratée ne doit pas arrêter la file : on réessaiera.
     }

@@ -190,6 +190,46 @@ describe('détail d’un ticket', () => {
     expect(snapshot.runs).toHaveLength(2);
   });
 
+  it("trouve les controles meme quand le dernier run est la relecture", () => {
+    // Le run de relecture ne lance aucun controle. Prendre « le dernier run »
+    // au sens strict rendait une liste vide sur un ticket parfaitement
+    // verifie — constate sur le premier ticket mene jusqu'a « done ».
+    const id = ticket('PP-1');
+
+    const implementation = handle.db
+      .insert(runs)
+      .values({
+        ticketId: id,
+        role: 'implement',
+        providerId: 'claude',
+        providerVendor: 'anthropic',
+        startedAt: new Date(1),
+      })
+      .returning()
+      .get()!;
+    handle.db
+      .insert(gates)
+      .values({ runId: implementation.id, kind: 'tests', passed: true, output: 'ok' })
+      .run();
+
+    handle.db
+      .insert(runs)
+      .values({
+        ticketId: id,
+        role: 'review',
+        providerId: 'agy',
+        providerVendor: 'google',
+        startedAt: new Date(2),
+      })
+      .run();
+
+    const snapshot = ticketSnapshot(handle.db, projectId, 'PP-1')!;
+
+    expect(snapshot.runs.at(-1)!.role).toBe('review');
+    expect(snapshot.gates).toHaveLength(1);
+    expect(snapshot.gates[0]!.kind).toBe('tests');
+  });
+
   it('rend le verdict le plus récent', () => {
     const id = ticket('PP-1');
     const run = handle.db
