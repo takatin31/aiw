@@ -1,0 +1,250 @@
+/*
+ * L'écran unique.
+ *
+ * Les couleurs passent toutes par des variables : une teinte écrite en dur
+ * dans un composant ne suivrait pas le thème, et l'écran afficherait le texte
+ * d'un thème sur le fond de l'autre.
+ */
+
+:root {
+  --fond: #fbfcfc;
+  --surface: #f1f5f5;
+  --surface-2: #e6ecec;
+  --trait: #d3dcdc;
+  --trait-doux: #e4eaea;
+  --encre: #131a1a;
+  --encre-2: #3d4a4a;
+  --encre-3: #677474;
+  --accent: #1f5f5b;
+  --accent-doux: #dceae8;
+  --ok: #3d6b3a;
+  --ok-doux: #e2ede0;
+  --attention: #96650b;
+  --attention-doux: #f6ebd6;
+  --arret: #9e3b2e;
+  --arret-doux: #f5e2de;
+
+  --mono: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
+  --texte: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    --fond: #0e1414;
+    --surface: #161e1e;
+    --surface-2: #1e2929;
+    --trait: #2c3a3a;
+    --trait-doux: #212c2c;
+    --encre: #e8eeee;
+    --encre-2: #b4c0c0;
+    --encre-3: #7e8c8c;
+    --accent: #6fbfb6;
+    --accent-doux: #16302e;
+    --ok: #8abf84;
+    --ok-doux: #1a2a19;
+    --attention: #d9a64a;
+    --attention-doux: #2e2415;
+    --arret: #e08878;
+    --arret-doux: #2e1b18;
+  }
+}
+
+:root[data-theme='dark'] {
+  --fond: #0e1414;
+  --surface: #161e1e;
+  --surface-2: #1e2929;
+  --trait: #2c3a3a;
+  --trait-doux: #212c2c;
+  --encre: #e8eeee;
+  --encre-2: #b4c0c0;
+  --encre-3: #7e8c8c;
+  --accent: #6fbfb6;
+  --accent-doux: #16302e;
+  --ok: #8abf84;
+  --ok-doux: #1a2a19;
+  --attention: #d9a64a;
+  --attention-doux: #2e2415;
+  --arret: #e08878;
+  --arret-doux: #2e1b18;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--fond);
+  color: var(--encre);
+  font-family: var(--texte);
+  font-size: 15px;
+  line-height: 1.55;
+  -webkit-font-smoothing: antialiased;
+}
+
+button {
+  font: inherit;
+  cursor: pointer;
+  border: 1px solid var(--trait);
+  background: var(--surface);
+  color: var(--encre);
+  border-radius: 5px;
+  padding: 5px 11px;
+}
+
+button:hover:not(:disabled) {
+  background: var(--surface-2);
+}
+
+button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+button:focus-visible,
+textarea:focus-visible,
+a:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+button.primaire {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--fond);
+}
+
+button.primaire:hover:not(:disabled) {
+  filter: brightness(1.1);
+}
+
+textarea {
+  font: inherit;
+  width: 100%;
+  border: 1px solid var(--trait);
+  border-radius: 5px;
+  background: var(--fond);
+  color: var(--encre);
+  padding: 8px 10px;
+  resize: vertical;
+}
+
+code,
+.mono {
+  font-family: var(--mono);
+  font-size: 0.9em;
+}
+
+/* ── Pastilles d'état ─────────────────────────────────────────────────── */
+.pastille {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-family: var(--mono);
+  font-size: 11.5px;
+  padding: 1px 7px;
+  border-radius: 3px;
+  background: var(--surface-2);
+  color: var(--encre-2);
+  white-space: nowrap;
+}
+
+.pastille.humain {
+  background: var(--attention-doux);
+  color: var(--attention);
+}
+.pastille.auto {
+  background: var(--accent-doux);
+  color: var(--accent);
+}
+.pastille.fini {
+  background: var(--ok-doux);
+  color: var(--ok);
+}
+.pastille.arret {
+  background: var(--arret-doux);
+  color: var(--arret);
+}
+
+/* ── Mise en page ─────────────────────────────────────────────────────── */
+.ecran {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-height: 100vh;
+}
+
+@media (min-width: 900px) {
+  .ecran {
+    grid-template-columns: 340px minmax(0, 1fr);
+  }
+}
+
+@media (min-width: 1400px) {
+  .ecran.avec-detail {
+    grid-template-columns: 340px minmax(0, 1fr) minmax(0, 1.15fr);
+  }
+}
+
+.colonne {
+  padding: 20px;
+  min-width: 0;
+}
+
+.colonne + .colonne {
+  border-top: 1px solid var(--trait);
+}
+
+@media (min-width: 900px) {
+  .colonne + .colonne {
+    border-top: none;
+    border-left: 1px solid var(--trait);
+  }
+}
+
+.titre-colonne {
+  font-family: var(--mono);
+  font-size: 11px;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--encre-3);
+  margin: 0 0 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.vide {
+  color: var(--encre-3);
+  font-size: 14px;
+  padding: 10px 0;
+  margin: 0;
+}
+
+.carte {
+  border: 1px solid var(--trait);
+  border-radius: 6px;
+  background: var(--surface);
+  padding: 10px 12px;
+  margin-bottom: 8px;
+  text-align: left;
+  width: 100%;
+  display: block;
+}
+
+.carte:last-child {
+  margin-bottom: 0;
+}
+
+button.carte {
+  cursor: pointer;
+}
+
+button.carte:hover {
+  background: var(--surface-2);
+}
+
+button.carte.choisie {
+  border-color: var(--accent);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
