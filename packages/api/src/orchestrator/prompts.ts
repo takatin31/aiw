@@ -1,4 +1,5 @@
 import type { GateResult } from '../execution/gates.js';
+import { FICHIER_DEMANDES } from './requests.js';
 
 /**
  * Ce qu'on dit aux agents.
@@ -15,6 +16,12 @@ export interface TicketBrief {
   description: string;
   acceptanceCriteria: string[];
   testIntentions: string[];
+  /**
+   * Ce que l'humain a écrit sur ce ticket : notes libres et décisions déjà
+   * tranchées. Réinjecté à chaque run — un agent qui repart sans la réponse
+   * pour laquelle il s'était arrêté reposerait la même question.
+   */
+  fil?: { auteur: string; texte: string }[] | undefined;
 }
 
 function critères(ticket: TicketBrief): string {
@@ -24,7 +31,7 @@ function critères(ticket: TicketBrief): string {
 }
 
 function enTête(ticket: TicketBrief): string {
-  return [
+  const bloc = [
     `# Ticket ${ticket.reference} — ${ticket.title}`,
     '',
     ticket.description.trim() || '(pas de description)',
@@ -32,6 +39,53 @@ function enTête(ticket: TicketBrief): string {
     "## Critères d'acceptation",
     '',
     critères(ticket),
+  ];
+
+  if (ticket.fil?.length) {
+    bloc.push(
+      '',
+      '## Ce qui a déjà été dit sur ce ticket',
+      '',
+      ...ticket.fil.map((message) => `**${message.auteur}** : ${message.texte}`),
+      '',
+      'Ces réponses ont déjà été données : ne repose pas les mêmes questions.',
+    );
+  }
+
+  return bloc.join('\n');
+}
+
+/**
+ * Comment demander une décision qu'on n'a pas le droit de prendre.
+ *
+ * Un agent qui tranche seul un choix de périmètre fait exactement ce que la
+ * chaîne cherche à empêcher ; un agent qui s'arrête sans rien dire coûte un run
+ * pour rien. Le fichier est la seule issue : pendant un run, il n'y a personne
+ * au bout du fil.
+ */
+function commentDemander(): string {
+  return [
+    '## Si tu bloques sur un choix qui ne t’appartient pas',
+    '',
+    'Ne tranche pas à ma place, et ne devine pas. Écris le fichier',
+    `\`${FICHIER_DEMANDES.replaceAll('\\', '/')}\` puis termine ton travail :`,
+    '',
+    '```json',
+    '{',
+    '  "question": "la question, en une phrase",',
+    '  "why_it_matters": "ce que le choix change concrètement",',
+    '  "options": [',
+    '    { "title": "Nom court", "description": "ce que cette option implique" },',
+    '    { "title": "Autre nom", "description": "…" }',
+    '  ],',
+    '  "recommended": "Nom court"',
+    '}',
+    '```',
+    '',
+    'Le ticket s’arrêtera et je te répondrai. Propose toujours des options :',
+    'répondre à une question ouverte demande de rédiger, et retarde d’autant.',
+    'Ce fichier ne fait pas partie du travail livré — il n’est ni commité, ni',
+    'compté dans le périmètre d’écriture.',
   ].join('\n');
 }
 
@@ -69,6 +123,8 @@ export function specPrompt(ticket: TicketBrief): string {
     '',
     'Ces fichiers seront ensuite FIGÉS : la phase suivante ne pourra plus les',
     'modifier. Écris-les comme la définition de ce qui doit marcher.',
+    '',
+    commentDemander(),
   ].join('\n');
 }
 
@@ -86,6 +142,8 @@ export function implementPrompt(ticket: TicketBrief): string {
     '- Si un test te paraît faux, ne le corrige pas : dis-le dans ta réponse.',
     '- Reste dans le périmètre du ticket. Le diff est vérifié.',
     '- Suis les conventions du dépôt plutôt que tes préférences.',
+    '',
+    commentDemander(),
   ].join('\n');
 }
 

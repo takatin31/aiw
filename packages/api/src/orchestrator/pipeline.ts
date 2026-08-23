@@ -3,6 +3,7 @@ import type { GateResult } from '../execution/gates.js';
 import { allPassed, fatalFailure, runGates, summarize, type WriteScope } from '../execution/gates.js';
 import { changedFiles, commitAll, diffText } from '../execution/git.js';
 import type { AgentProvider } from '../providers/types.js';
+import { lireDemandes, type Demande } from './requests.js';
 import {
   correctionPrompt,
   implementPrompt,
@@ -63,6 +64,13 @@ export type PipelineOutcome =
       /** Ce qui bloque, en une phrase qui dit quoi faire. */
       holdReason: string;
       verdict?: Verdict | undefined;
+      /**
+       * Les questions qu'un agent a déposées avant de s'arrêter.
+       *
+       * Elles deviennent des messages du fil : c'est là que l'humain répond, et
+       * la réponse repart dans le prompt du run suivant.
+       */
+      demandes?: Demande[] | undefined;
     };
 
 export class ProviderExhausted extends Error {
@@ -106,6 +114,27 @@ async function faireTravailler(
   return result.text;
 }
 
+/**
+ * Le motif d'arrêt quand un agent attend une réponse.
+ *
+ * Il nomme la question plutôt que de dire « une décision est attendue » : la
+ * liste d'attention n'affiche que cette première ligne, et « une décision est
+ * attendue » obligerait à ouvrir le ticket pour savoir laquelle.
+ */
+function arretPourDecision(demandes: Demande[]): string {
+  const première = demandes[0]!;
+  const reste = demandes.length > 1 ? ` (et ${demandes.length - 1} autre(s))` : '';
+
+  return (
+    `${première.question}${reste}
+
+` +
+    "L'agent s'est arrêté sur ce choix plutôt que de le trancher seul. " +
+    'Réponds dans le fil du ticket, puis remets-le en file : ta réponse repartira ' +
+    'dans son prompt.'
+  );
+}
+
 export async function runPipeline(
   ticket: PipelineTicket,
   deps: PipelineDeps,
@@ -126,6 +155,18 @@ export async function runPipeline(
     return {
       phase: 'needs_human',
       holdReason: `La phase spec a échoué : ${(error as Error).message}\n\nRelance le ticket, ou précise ses intentions de test.`,
+    };
+  }
+
+  const demandesSpec = lireDemandes(deps.worktreePath);
+  if (demandesSpec.probleme) {
+    return { phase: 'needs_human', holdReason: demandesSpec.probleme };
+  }
+  if (demandesSpec.demandes.length > 0) {
+    return {
+      phase: 'needs_human',
+      holdReason: arretPourDecision(demandesSpec.demandes),
+      demandes: demandesSpec.demandes,
     };
   }
 
@@ -174,6 +215,20 @@ export async function runPipeline(
       return {
         phase: 'needs_human',
         holdReason: `L'implémentation a échoué : ${(error as Error).message}\n\nRelance depuis l'implémentation quand la cause est levée.`,
+      };
+    }
+
+    // Avant les contrôles : un agent qui s'est arrêté sur une question n'a pas
+    // fini son travail, et lancer les tests dessus ne dirait rien d'utile.
+    const demandes = lireDemandes(deps.worktreePath);
+    if (demandes.probleme) {
+      return { phase: 'needs_human', holdReason: demandes.probleme };
+    }
+    if (demandes.demandes.length > 0) {
+      return {
+        phase: 'needs_human',
+        holdReason: arretPourDecision(demandes.demandes),
+        demandes: demandes.demandes,
       };
     }
 

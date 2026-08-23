@@ -11,6 +11,9 @@ const run = promisify(execFile);
  * périmètre — un diff incomplet, et les fichiers protégés ne le sont plus.
  */
 
+/** Dossier de service de l'outil dans le worktree. Jamais du travail livré. */
+export const CANAL_SERVICE = '.aiw';
+
 export class GitError extends Error {
   constructor(message: string) {
     super(message);
@@ -154,6 +157,13 @@ export async function listWorktrees(repoPath: string): Promise<string[]> {
  * Les chemins sont rendus avec des barres obliques, quelle que soit la
  * plateforme : les motifs de périmètre sont écrits une fois et doivent
  * fonctionner partout.
+ *
+ * Le dossier `.aiw/` est écarté : c'est le canal de service par lequel un
+ * agent dépose une demande de décision, pas du travail livré. Le compter
+ * ferait échouer le contrôle de périmètre sur un fichier que l'outil a
+ * lui-même demandé. Git ne sait pas l'ignorer par worktree — l'exclusion est
+ * donc faite ici, où elle se voit, plutôt que cachée dans la configuration du
+ * dépôt de l'utilisateur.
  */
 export async function changedFiles(worktreePath: string, baseCommit: string): Promise<string[]> {
   const chemins = new Set<string>();
@@ -174,7 +184,10 @@ export async function changedFiles(worktreePath: string, baseCommit: string): Pr
     if (ligne.trim()) chemins.add(ligne.trim());
   }
 
-  return [...chemins].map((chemin) => chemin.replaceAll('\\', '/')).sort();
+  return [...chemins]
+    .map((chemin) => chemin.replaceAll('\\', '/'))
+    .filter((chemin) => chemin !== CANAL_SERVICE && !chemin.startsWith(`${CANAL_SERVICE}/`))
+    .sort();
 }
 
 /** Le diff complet, pour le donner à lire au juge. */
@@ -189,7 +202,10 @@ export async function diffText(worktreePath: string, baseCommit: string): Promis
  * juge, et perdu au premier nettoyage.
  */
 export async function commitAll(worktreePath: string, message: string): Promise<string | null> {
-  await git(['add', '-A'], worktreePath);
+  // Le canal de service est exclu de l'ajout : une demande de décision n'a
+  // rien à faire dans l'historique du dépôt piloté, et l'y committer la
+  // rendrait visible au juge comme du travail livré.
+  await git(['add', '-A', '--', '.', `:(exclude)${CANAL_SERVICE}`], worktreePath);
 
   const enAttente = await git(['status', '--porcelain'], worktreePath);
   if (enAttente.trim().length === 0) return null;

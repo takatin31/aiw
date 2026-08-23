@@ -3,7 +3,15 @@ import { join } from 'node:path';
 import { and, eq } from 'drizzle-orm';
 import type { RunRole, TicketPhase } from '@aiw/core';
 import type { Db } from '../db/client.js';
-import { events, gates as gatesTable, projects, runs, tickets, verdicts } from '../db/schema.js';
+import {
+  comments,
+  events,
+  gates as gatesTable,
+  projects,
+  runs,
+  tickets,
+  verdicts,
+} from '../db/schema.js';
 import type { GateResult } from '../execution/gates.js';
 import {
   addWorktree,
@@ -19,6 +27,7 @@ import type { ProviderLock } from '../providers/lock.js';
 import type { ProviderRegistry } from '../providers/registry.js';
 import type { AgentProvider, ProvidersConfig } from '../providers/types.js';
 import { ProviderExhausted, runPipeline, type PipelineTicket } from './pipeline.js';
+import { formaterDemande } from './requests.js';
 
 /**
  * Faire passer UN ticket dans la chaîne, et en garder la trace.
@@ -155,6 +164,25 @@ ${message}`,
 
   /** Le run en cours : gates et verdict s'y rattachent. */
   let runId: string | null = null;
+  /** Qui a parlé en dernier : une demande porte le nom de son auteur. */
+  let dernierProvider: string | null = null;
+
+  /*
+   * Ce que l'humain a déjà écrit sur ce ticket, remis à l'agent.
+   *
+   * Sans cela, un ticket relancé après une décision reposerait la même
+   * question : l'agent n'a aucune mémoire d'un run à l'autre, et la réponse
+   * vit en base, pas dans son contexte. Les demandes elles-mêmes sont
+   * écartées — lui relire sa propre question n'apprend rien.
+   */
+  const fil = db
+    .select()
+    .from(comments)
+    .where(eq(comments.ticketId, ticketId))
+    .orderBy(comments.createdAt)
+    .all()
+    .filter((message) => message.type !== 'decision_request')
+    .map((message) => ({ auteur: message.authorLabel, texte: message.body }));
 
   const brief: PipelineTicket = {
     id: ticket.id,
@@ -164,6 +192,7 @@ ${message}`,
     description: ticket.description,
     acceptanceCriteria: ticket.acceptanceCriteria,
     testIntentions: ticket.testIntentions,
+    ...(fil.length > 0 ? { fil } : {}),
   };
 
   try {
@@ -201,6 +230,7 @@ ${message}`,
           .get();
 
         runId = ligne!.id;
+        dernierProvider = provider.id;
         journaliser(db, project.id, ticketId, 'run.started', { role, provider: provider.id });
       },
       onRunEnd: (role, ok, error) => {
@@ -254,6 +284,34 @@ ${message}`,
           unmetCriteria: rendu.unmetCriteria,
         })
         .run();
+    }
+
+    /*
+     * Les demandes deviennent des messages du fil.
+     *
+     * C'est là que l'interface les affiche avec leurs boutons, et là que la
+     * réponse sera rattachée. Une demande qui resterait dans son fichier
+     * n'existerait pour personne.
+     */
+    if (outcome.phase !== 'done' && outcome.demandes?.length) {
+      for (const demande of outcome.demandes) {
+        db.insert(comments)
+          .values({
+            projectId: project.id,
+            ticketId,
+            type: 'decision_request',
+            author: 'agent',
+            authorLabel: dernierProvider ?? 'agent',
+            body: formaterDemande(demande),
+            ...(demande.options.length > 0 ? { options: demande.options } : {}),
+            ...(demande.recommended ? { recommended: demande.recommended } : {}),
+          })
+          .run();
+      }
+
+      journaliser(db, project.id, ticketId, 'ticket.activity', {
+        text: `${outcome.demandes.length} décision(s) demandée(s)`,
+      });
     }
 
     const holdReason = outcome.phase === 'done' ? null : outcome.holdReason;
